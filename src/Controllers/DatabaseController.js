@@ -376,6 +376,9 @@ const maybeTransformUsernameAndEmailToLowerCase = (object, className, options) =
         object[key] = object[key].toLowerCase();
       }
     });
+  }
+};
+
 const convertEmailToLowercase = (object, className, options) => {
   if (className === '_User' && options.convertEmailToLowercase) {
     if (typeof object['email'] === 'string') {
