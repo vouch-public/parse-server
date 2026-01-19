@@ -1,9 +1,7 @@
-/*eslint no-unused-vars: "off"*/
-/**
- * @module Adapters
- */
+/* eslint-disable unused-imports/no-unused-vars */
 /**
  * @interface AnalyticsAdapter
+ * @module Adapters
  */
 export class AnalyticsAdapter {
   /**

@@ -1,9 +1,7 @@
-/*eslint no-unused-vars: "off"*/
+/* eslint-disable unused-imports/no-unused-vars */
 /**
- * @module Adapters
- */
-/**
- * @interface CacheAdapter
+ * @interface
+ * @memberof module:Adapters
  */
 export class CacheAdapter {
   /**

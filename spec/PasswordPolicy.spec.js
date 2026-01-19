@@ -3,7 +3,7 @@
 const request = require('../lib/request');
 
 describe('Password Policy: ', () => {
-  it('should show the invalid link page if the user clicks on the password reset link after the token expires', done => {
+  it_id('b400a867-9f05-496f-af79-933aa588dde5')(it)('should show the invalid link page if the user clicks on the password reset link after the token expires', done => {
     const user = new Parse.User();
     let sendEmailOptions;
     const emailAdapter = {
@@ -46,10 +46,8 @@ describe('Password Policy: ', () => {
             resolveWithFullResponse: true,
           })
             .then(response => {
-              expect(response.status).toEqual(302);
-              expect(response.text).toEqual(
-                'Found. Redirecting to http://localhost:8378/1/apps/invalid_link.html'
-              );
+              expect(response.status).toEqual(200);
+              expect(response.text).toContain('Invalid password reset link!');
               done();
             })
             .catch(error => {
@@ -106,9 +104,8 @@ describe('Password Policy: ', () => {
             followRedirects: false,
           })
             .then(response => {
-              expect(response.status).toEqual(302);
-              const re = /http:\/\/localhost:8378\/1\/apps\/choose_password\?token=[a-zA-Z0-9]+\&id=test\&username=testResetTokenValidity/;
-              expect(response.text.match(re)).not.toBe(null);
+              expect(response.status).toEqual(200);
+              expect(response.text).toContain('password');
               done();
             })
             .catch(error => {
@@ -150,7 +147,7 @@ describe('Password Policy: ', () => {
     done();
   });
 
-  it('should keep reset token with resetTokenReuseIfValid', async done => {
+  it_id('7d98e1f2-ae89-4038-9ea7-5254854ea42e')(it)('should keep reset token with resetTokenReuseIfValid', async done => {
     const sendEmailOptions = [];
     const emailAdapter = {
       sendVerificationEmail: () => Promise.resolve(),
@@ -621,8 +618,8 @@ describe('Password Policy: ', () => {
           resolveWithFullResponse: true,
         })
           .then(response => {
-            expect(response.status).toEqual(302);
-            const re = /http:\/\/localhost:8378\/1\/apps\/choose_password\?token=([a-zA-Z0-9]+)\&id=test\&username=user1/;
+            expect(response.status).toEqual(200);
+            const re = /name="token"[^>]*value="([^"]+)"/;
             const match = response.text.match(re);
             if (!match) {
               fail('should have a token');
@@ -634,7 +631,7 @@ describe('Password Policy: ', () => {
             request({
               method: 'POST',
               url: 'http://localhost:8378/1/apps/test/request_password_reset',
-              body: `new_password=has2init&token=${token}&username=user1`,
+              body: `new_password=has2init&token=${token}`,
               headers: {
                 'Content-Type': 'application/x-www-form-urlencoded',
               },
@@ -643,10 +640,8 @@ describe('Password Policy: ', () => {
               resolveWithFullResponse: true,
             })
               .then(response => {
-                expect(response.status).toEqual(302);
-                expect(response.text).toEqual(
-                  'Found. Redirecting to http://localhost:8378/1/apps/password_reset_success.html?username=user1'
-                );
+                expect(response.status).toEqual(200);
+                expect(response.text).toContain('Success!');
 
                 Parse.User.logIn('user1', 'has2init')
                   .then(function () {
@@ -713,8 +708,8 @@ describe('Password Policy: ', () => {
           resolveWithFullResponse: true,
         })
           .then(response => {
-            expect(response.status).toEqual(302);
-            const re = /http:\/\/localhost:8378\/1\/apps\/choose_password\?token=([a-zA-Z0-9]+)\&id=test\&username=user1/;
+            expect(response.status).toEqual(200);
+            const re = /name="token"[^>]*value="([^"]+)"/;
             const match = response.text.match(re);
             if (!match) {
               fail('should have a token');
@@ -726,7 +721,7 @@ describe('Password Policy: ', () => {
             request({
               method: 'POST',
               url: 'http://localhost:8378/1/apps/test/request_password_reset',
-              body: `new_password=hasnodigit&token=${token}&username=user1`,
+              body: `new_password=hasnodigit&token=${token}`,
               headers: {
                 'Content-Type': 'application/x-www-form-urlencoded',
               },
@@ -735,10 +730,8 @@ describe('Password Policy: ', () => {
               resolveWithFullResponse: true,
             })
               .then(response => {
-                expect(response.status).toEqual(302);
-                expect(response.text).toEqual(
-                  `Found. Redirecting to http://localhost:8378/1/apps/choose_password?username=user1&token=${token}&id=test&error=Password%20should%20contain%20at%20least%20one%20digit.&app=passwordPolicy`
-                );
+                expect(response.status).toEqual(200);
+                expect(response.text).toContain('Password should contain at least one digit.');
 
                 Parse.User.logIn('user1', 'has 1 digit')
                   .then(function () {
@@ -899,8 +892,8 @@ describe('Password Policy: ', () => {
           resolveWithFullResponse: true,
         })
           .then(response => {
-            expect(response.status).toEqual(302);
-            const re = /http:\/\/localhost:8378\/1\/apps\/choose_password\?token=([a-zA-Z0-9]+)\&id=test\&username=user1/;
+            expect(response.status).toEqual(200);
+            const re = /name="token"[^>]*value="([^"]+)"/;
             const match = response.text.match(re);
             if (!match) {
               fail('should have a token');
@@ -912,7 +905,7 @@ describe('Password Policy: ', () => {
             request({
               method: 'POST',
               url: 'http://localhost:8378/1/apps/test/request_password_reset',
-              body: `new_password=xuser12&token=${token}&username=user1`,
+              body: `new_password=xuser12&token=${token}`,
               headers: {
                 'Content-Type': 'application/x-www-form-urlencoded',
               },
@@ -921,10 +914,8 @@ describe('Password Policy: ', () => {
               resolveWithFullResponse: true,
             })
               .then(response => {
-                expect(response.status).toEqual(302);
-                expect(response.text).toEqual(
-                  `Found. Redirecting to http://localhost:8378/1/apps/choose_password?username=user1&token=${token}&id=test&error=Password%20cannot%20contain%20your%20username.&app=passwordPolicy`
-                );
+                expect(response.status).toEqual(200);
+                expect(response.text).toContain('Password cannot contain your username.');
 
                 Parse.User.logIn('user1', 'r@nd0m')
                   .then(function () {
@@ -990,8 +981,8 @@ describe('Password Policy: ', () => {
           simple: false,
           resolveWithFullResponse: true,
         });
-        expect(response.status).toEqual(302);
-        const re = /http:\/\/localhost:8378\/1\/apps\/choose_password\?token=([a-zA-Z0-9]+)\&id=test\&username=user1/;
+        expect(response.status).toEqual(200);
+        const re = /name="token"[^>]*value="([^"]+)"/;
         const match = response.text.match(re);
         if (!match) {
           fail('should have a token');
@@ -1003,7 +994,7 @@ describe('Password Policy: ', () => {
           await request({
             method: 'POST',
             url: 'http://localhost:8378/1/apps/test/request_password_reset',
-            body: `new_password=xuser12&token=${token}&username=user1`,
+            body: `new_password=xuser12&token=${token}`,
             headers: {
               'Content-Type': 'application/x-www-form-urlencoded',
               'X-Requested-With': 'XMLHttpRequest',
@@ -1050,8 +1041,8 @@ describe('Password Policy: ', () => {
           resolveWithFullResponse: true,
         })
           .then(response => {
-            expect(response.status).toEqual(302);
-            const re = /http:\/\/localhost:8378\/1\/apps\/choose_password\?token=([a-zA-Z0-9]+)\&id=test\&username=user1/;
+            expect(response.status).toEqual(200);
+            const re = /name="token"[^>]*value="([^"]+)"/;
             const match = response.text.match(re);
             if (!match) {
               fail('should have a token');
@@ -1063,7 +1054,7 @@ describe('Password Policy: ', () => {
             request({
               method: 'POST',
               url: 'http://localhost:8378/1/apps/test/request_password_reset',
-              body: `new_password=uuser11&token=${token}&username=user1`,
+              body: `new_password=uuser11&token=${token}`,
               headers: {
                 'Content-Type': 'application/x-www-form-urlencoded',
               },
@@ -1072,10 +1063,8 @@ describe('Password Policy: ', () => {
               resolveWithFullResponse: true,
             })
               .then(response => {
-                expect(response.status).toEqual(302);
-                expect(response.text).toEqual(
-                  'Found. Redirecting to http://localhost:8378/1/apps/password_reset_success.html?username=user1'
-                );
+                expect(response.status).toEqual(200);
+                expect(response.text).toContain('Success!');
 
                 Parse.User.logIn('user1', 'uuser11')
                   .then(function () {
@@ -1164,7 +1153,7 @@ describe('Password Policy: ', () => {
       });
   });
 
-  it('should succeed if logged in before password expires', done => {
+  it_id('d7d0a93e-efe6-48c0-b622-0f7fb570ccc1')(it)('should succeed if logged in before password expires', done => {
     const user = new Parse.User();
     reconfigureServer({
       appName: 'passwordPolicy',
@@ -1197,7 +1186,7 @@ describe('Password Policy: ', () => {
     });
   });
 
-  it('should fail if logged in after password expires', done => {
+  it_id('22428408-8763-445d-9833-2b2d92008f62')(it)('should fail if logged in after password expires', done => {
     const user = new Parse.User();
     reconfigureServer({
       appName: 'passwordPolicy',
@@ -1236,7 +1225,7 @@ describe('Password Policy: ', () => {
     });
   });
 
-  it('should apply password expiry policy to existing user upon first login after policy is enabled', done => {
+  it_id('cc97a109-e35f-4f94-b942-3a6134921cdd')(it)('should apply password expiry policy to existing user upon first login after policy is enabled', done => {
     const user = new Parse.User();
     reconfigureServer({
       appName: 'passwordPolicy',
@@ -1304,7 +1293,7 @@ describe('Password Policy: ', () => {
     });
   });
 
-  it('should reset password timestamp when password is reset', done => {
+  it_id('d1e6ab9d-c091-4fea-b952-08b7484bfc89')(it)('should reset password timestamp when password is reset', done => {
     const user = new Parse.User();
     const emailAdapter = {
       sendVerificationEmail: () => Promise.resolve(),
@@ -1316,8 +1305,8 @@ describe('Password Policy: ', () => {
           resolveWithFullResponse: true,
         })
           .then(response => {
-            expect(response.status).toEqual(302);
-            const re = /http:\/\/localhost:8378\/1\/apps\/choose_password\?token=([a-zA-Z0-9]+)\&id=test\&username=user1/;
+            expect(response.status).toEqual(200);
+            const re = /name="token"[^>]*value="([^"]+)"/;
             const match = response.text.match(re);
             if (!match) {
               fail('should have a token');
@@ -1329,7 +1318,7 @@ describe('Password Policy: ', () => {
             request({
               method: 'POST',
               url: 'http://localhost:8378/1/apps/test/request_password_reset',
-              body: `new_password=uuser11&token=${token}&username=user1`,
+              body: `new_password=uuser11&token=${token}`,
               headers: {
                 'Content-Type': 'application/x-www-form-urlencoded',
               },
@@ -1338,10 +1327,8 @@ describe('Password Policy: ', () => {
               resolveWithFullResponse: true,
             })
               .then(response => {
-                expect(response.status).toEqual(302);
-                expect(response.text).toEqual(
-                  'Found. Redirecting to http://localhost:8378/1/apps/password_reset_success.html?username=user1'
-                );
+                expect(response.status).toEqual(200);
+                expect(response.text).toContain('Success!');
 
                 Parse.User.logIn('user1', 'uuser11')
                   .then(function () {
@@ -1471,8 +1458,8 @@ describe('Password Policy: ', () => {
           followRedirects: false,
         })
           .then(response => {
-            expect(response.status).toEqual(302);
-            const re = /http:\/\/localhost:8378\/1\/apps\/choose_password\?token=([a-zA-Z0-9]+)\&id=test\&username=user1/;
+            expect(response.status).toEqual(200);
+            const re = /name="token"[^>]*value="([^"]+)"/;
             const match = response.text.match(re);
             if (!match) {
               fail('should have a token');
@@ -1484,7 +1471,7 @@ describe('Password Policy: ', () => {
             return request({
               method: 'POST',
               url: 'http://localhost:8378/1/apps/test/request_password_reset',
-              body: `new_password=user1&token=${token}&username=user1`,
+              body: `new_password=user1&token=${token}`,
               headers: {
                 'Content-Type': 'application/x-www-form-urlencoded',
               },
@@ -1498,10 +1485,8 @@ describe('Password Policy: ', () => {
           .then(data => {
             const response = data[0];
             const token = data[1];
-            expect(response.status).toEqual(302);
-            expect(response.text).toEqual(
-              `Found. Redirecting to http://localhost:8378/1/apps/choose_password?username=user1&token=${token}&id=test&error=New%20password%20should%20not%20be%20the%20same%20as%20last%201%20passwords.&app=passwordPolicy`
-            );
+            expect(response.status).toEqual(200);
+            expect(response.text).toContain('New password should not be the same as last 1 passwords.');
             done();
             return Promise.resolve();
           })
@@ -1677,12 +1662,19 @@ describe('Password Policy: ', () => {
   });
 
   it('should not infinitely loop if maxPasswordHistory is 1 (#4918)', async () => {
+    const headers = {
+      'X-Parse-Application-Id': 'test',
+      'X-Parse-Rest-API-Key': 'test',
+      'X-Parse-Maintenance-Key': 'test2',
+      'Content-Type': 'application/json',
+    };
     const user = new Parse.User();
     const query = new Parse.Query(Parse.User);
 
     await reconfigureServer({
       appName: 'passwordPolicy',
       verifyUserEmails: false,
+      maintenanceKey: 'test2',
       passwordPolicy: {
         maxPasswordHistory: 1,
       },
@@ -1696,15 +1688,28 @@ describe('Password Policy: ', () => {
     user.setPassword('user2');
     await user.save();
 
-    const result1 = await query.get(user.id, { useMasterKey: true });
-    expect(result1.get('_password_history').length).toBe(1);
+    const user1 = await query.get(user.id, { useMasterKey: true });
+    expect(user1.get('_password_history')).toBeUndefined();
+
+    const result1 = await request({
+      method: 'GET',
+      url: `http://localhost:8378/1/classes/_User/${user.id}`,
+      json: true,
+      headers,
+    }).then(res => res.data);
+    expect(result1._password_history.length).toBe(1);
 
     user.setPassword('user3');
     await user.save();
 
-    const result2 = await query.get(user.id, { useMasterKey: true });
-    expect(result2.get('_password_history').length).toBe(1);
+    const result2 = await request({
+      method: 'GET',
+      url: `http://localhost:8378/1/classes/_User/${user.id}`,
+      json: true,
+      headers,
+    }).then(res => res.data);
+    expect(result2._password_history.length).toBe(1);
 
-    expect(result1.get('_password_history')).not.toEqual(result2.get('_password_history'));
+    expect(result1._password_history).not.toEqual(result2._password_history);
   });
 });

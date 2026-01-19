@@ -1,4 +1,4 @@
-/*eslint no-unused-vars: "off"*/
+/* eslint-disable unused-imports/no-unused-vars */
 // Files Adapter
 //
 // Allows you to change the file storage mechanism.
@@ -19,10 +19,8 @@
 import type { Config } from '../../Config';
 import Parse from 'parse/node';
 /**
- * @module Adapters
- */
-/**
- * @interface FilesAdapter
+ * @interface
+ * @memberof module:Adapters
  */
 export class FilesAdapter {
   /** Responsible for storing the file in order to be retrieved later by its filename
@@ -61,9 +59,9 @@ export class FilesAdapter {
    * @param {Config} config - server configuration
    * @param {string} filename
    *
-   * @return {string} Absolute URL
+   * @return {string | Promise<string>} Absolute URL
    */
-  getFileLocation(config: Config, filename: string): string {}
+  getFileLocation(config: Config, filename: string): string | Promise<string> {}
 
   /** Validate a filename for this adapter type
    *

@@ -38,10 +38,11 @@ const load = parseGraphQLSchema => {
         const parseFields = await transformTypes('create', fields, {
           className: '_User',
           parseGraphQLSchema,
+          originalFields: args.fields,
           req: { config, auth, info },
         });
 
-        const { sessionToken, objectId } = await objectsMutations.createObject(
+        const { sessionToken, objectId, authDataResponse } = await objectsMutations.createObject(
           '_User',
           parseFields,
           config,
@@ -50,9 +51,15 @@ const load = parseGraphQLSchema => {
         );
 
         context.info.sessionToken = sessionToken;
-
+        const viewer = await getUserFromSessionToken(
+          context,
+          mutationInfo,
+          'viewer.user.',
+          objectId
+        );
+        if (authDataResponse && viewer.user) { viewer.user.authDataResponse = authDataResponse; }
         return {
-          viewer: await getUserFromSessionToken(context, mutationInfo, 'viewer.user.', objectId),
+          viewer,
         };
       } catch (e) {
         parseGraphQLSchema.handleError(e);
@@ -108,10 +115,11 @@ const load = parseGraphQLSchema => {
         const parseFields = await transformTypes('create', fields, {
           className: '_User',
           parseGraphQLSchema,
+          originalFields: args.fields,
           req: { config, auth, info },
         });
 
-        const { sessionToken, objectId } = await objectsMutations.createObject(
+        const { sessionToken, objectId, authDataResponse } = await objectsMutations.createObject(
           '_User',
           { ...parseFields, authData },
           config,
@@ -120,9 +128,15 @@ const load = parseGraphQLSchema => {
         );
 
         context.info.sessionToken = sessionToken;
-
+        const viewer = await getUserFromSessionToken(
+          context,
+          mutationInfo,
+          'viewer.user.',
+          objectId
+        );
+        if (authDataResponse && viewer.user) { viewer.user.authDataResponse = authDataResponse; }
         return {
-          viewer: await getUserFromSessionToken(context, mutationInfo, 'viewer.user.', objectId),
+          viewer,
         };
       } catch (e) {
         parseGraphQLSchema.handleError(e);
@@ -146,6 +160,10 @@ const load = parseGraphQLSchema => {
         description: 'This is the password used to log in the user.',
         type: new GraphQLNonNull(GraphQLString),
       },
+      authData: {
+        description: 'Auth data payload, needed if some required auth adapters are configured.',
+        type: OBJECT,
+      },
     },
     outputFields: {
       viewer: {
@@ -155,14 +173,15 @@ const load = parseGraphQLSchema => {
     },
     mutateAndGetPayload: async (args, context, mutationInfo) => {
       try {
-        const { username, password } = deepcopy(args);
+        const { username, password, authData } = deepcopy(args);
         const { config, auth, info } = context;
 
-        const { sessionToken, objectId } = (
+        const { sessionToken, objectId, authDataResponse } = (
           await usersRouter.handleLogIn({
             body: {
               username,
               password,
+              authData,
             },
             query: {},
             config,
@@ -173,8 +192,15 @@ const load = parseGraphQLSchema => {
 
         context.info.sessionToken = sessionToken;
 
+        const viewer = await getUserFromSessionToken(
+          context,
+          mutationInfo,
+          'viewer.user.',
+          objectId
+        );
+        if (authDataResponse && viewer.user) { viewer.user.authDataResponse = authDataResponse; }
         return {
-          viewer: await getUserFromSessionToken(context, mutationInfo, 'viewer.user.', objectId),
+          viewer,
         };
       } catch (e) {
         parseGraphQLSchema.handleError(e);
@@ -276,11 +302,8 @@ const load = parseGraphQLSchema => {
         type: new GraphQLNonNull(GraphQLBoolean),
       },
     },
-    mutateAndGetPayload: async ({ username, password, token }, context) => {
+    mutateAndGetPayload: async ({ password, token }, context) => {
       const { config } = context;
-      if (!username) {
-        throw new Parse.Error(Parse.Error.USERNAME_MISSING, 'you must provide a username');
-      }
       if (!password) {
         throw new Parse.Error(Parse.Error.PASSWORD_MISSING, 'you must provide a password');
       }
@@ -289,7 +312,7 @@ const load = parseGraphQLSchema => {
       }
 
       const userController = config.userController;
-      await userController.updatePassword(username, token, password);
+      await userController.updatePassword(token, password);
       return { ok: true };
     },
   });
@@ -355,6 +378,57 @@ const load = parseGraphQLSchema => {
     true,
     true
   );
+
+  const challengeMutation = mutationWithClientMutationId({
+    name: 'Challenge',
+    description:
+      'The challenge mutation can be used to initiate an authentication challenge when an auth adapter needs it.',
+    inputFields: {
+      username: {
+        description: 'This is the username used to log in the user.',
+        type: GraphQLString,
+      },
+      password: {
+        description: 'This is the password used to log in the user.',
+        type: GraphQLString,
+      },
+      authData: {
+        description:
+          'Auth data allow to preidentify the user if the auth adapter needs preidentification.',
+        type: OBJECT,
+      },
+      challengeData: {
+        description:
+          'Challenge data payload, can be used to post data to auth providers to auth providers if they need data for the response.',
+        type: OBJECT,
+      },
+    },
+    outputFields: {
+      challengeData: {
+        description: 'Challenge response from configured auth adapters.',
+        type: OBJECT,
+      },
+    },
+    mutateAndGetPayload: async (input, context) => {
+      try {
+        const { config, auth, info } = context;
+
+        const { response } = await usersRouter.handleChallenge({
+          body: input,
+          config,
+          auth,
+          info,
+        });
+        return response;
+      } catch (e) {
+        parseGraphQLSchema.handleError(e);
+      }
+    },
+  });
+
+  parseGraphQLSchema.addGraphQLType(challengeMutation.args.input.type.ofType, true, true);
+  parseGraphQLSchema.addGraphQLType(challengeMutation.type, true, true);
+  parseGraphQLSchema.addGraphQLMutation('challenge', challengeMutation, true, true);
 };
 
 export { load };
