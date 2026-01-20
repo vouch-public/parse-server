@@ -18,8 +18,6 @@ import {
   ParseServerOptions,
   SchemaOptions,
   SecurityOptions,
-  SchemaOptions,
-  ParseServerOptions,
 } from './Options/Definitions';
 import ParseServer from './cloud-code/Parse.Server';
 import Deprecator from './Deprecator/Deprecator';

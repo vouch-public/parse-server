@@ -223,11 +223,6 @@ const DATE = new GraphQLScalarType({
   },
 });
 
-const GraphQLUpload = new GraphQLScalarType({
-  name: 'Upload',
-  description: 'The Upload scalar type represents a file upload.',
-});
-
 const BYTES = new GraphQLScalarType({
   name: 'Bytes',
   description:
