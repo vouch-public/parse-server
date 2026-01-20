@@ -1,4 +1,4 @@
-/*eslint no-unused-vars: "off"*/
+/* eslint-disable unused-imports/no-unused-vars */
 // WebSocketServer Adapter
 //
 // Adapter classes must implement the following functions:
@@ -11,10 +11,8 @@
 // Default is WSAdapter. The above functions will be binded.
 
 /**
- * @module Adapters
- */
-/**
- * @interface WSSAdapter
+ * @interface
+ * @memberof module:Adapters
  */
 export class WSSAdapter {
   /**

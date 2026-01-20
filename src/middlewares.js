@@ -7,6 +7,13 @@ import defaultLogger from './logger';
 import rest from './rest';
 import MongoStorageAdapter from './Adapters/Storage/Mongo/MongoStorageAdapter';
 import PostgresStorageAdapter from './Adapters/Storage/Postgres/PostgresStorageAdapter';
+import rateLimit from 'express-rate-limit';
+import { RateLimitOptions } from './Options/Definitions';
+import { pathToRegexp } from 'path-to-regexp';
+import RedisStore from 'rate-limit-redis';
+import { createClient } from 'redis';
+import { BlockList, isIPv4 } from 'net';
+import { createSanitizedHttpError } from './Error';
 
 export const DEFAULT_ALLOWED_HEADERS =
   'X-Parse-Master-Key, X-Parse-REST-API-Key, X-Parse-Javascript-Key, X-Parse-Application-Id, X-Parse-Client-Version, X-Parse-Session-Token, X-Requested-With, X-Parse-Revocable-Session, X-Parse-Request-Id, Content-Type, Pragma, Cache-Control';
@@ -17,13 +24,53 @@ const getMountForRequest = function (req) {
   return req.protocol + '://' + req.get('host') + mountPath;
 };
 
+const getBlockList = (ipRangeList, store) => {
+  if (store.get('blockList')) { return store.get('blockList'); }
+  const blockList = new BlockList();
+  ipRangeList.forEach(fullIp => {
+    if (fullIp === '::/0' || fullIp === '::') {
+      store.set('allowAllIpv6', true);
+      return;
+    }
+    if (fullIp === '0.0.0.0/0' || fullIp === '0.0.0.0') {
+      store.set('allowAllIpv4', true);
+      return;
+    }
+    const [ip, mask] = fullIp.split('/');
+    if (!mask) {
+      blockList.addAddress(ip, isIPv4(ip) ? 'ipv4' : 'ipv6');
+    } else {
+      blockList.addSubnet(ip, Number(mask), isIPv4(ip) ? 'ipv4' : 'ipv6');
+    }
+  });
+  store.set('blockList', blockList);
+  return blockList;
+};
+
+export const checkIp = (ip, ipRangeList, store) => {
+  const incomingIpIsV4 = isIPv4(ip);
+  const blockList = getBlockList(ipRangeList, store);
+
+  if (store.get(ip)) { return true; }
+  if (store.get('allowAllIpv4') && incomingIpIsV4) { return true; }
+  if (store.get('allowAllIpv6') && !incomingIpIsV4) { return true; }
+  const result = blockList.check(ip, incomingIpIsV4 ? 'ipv4' : 'ipv6');
+
+  // If the ip is in the list, we store the result in the store
+  // so we have a optimized path for the next request
+  if (ipRangeList.includes(ip) && result) {
+    store.set(ip, result);
+  }
+  return result;
+};
+
 // Checks that the request is authorized for this app and checks user
 // auth too.
 // The bodyparser should run before this middleware.
 // Adds info to the request:
 // req.config - the Config for this app
 // req.auth - the Auth for this request
-export function handleParseHeaders(req, res, next) {
+export async function handleParseHeaders(req, res, next) {
   var mount = getMountForRequest(req);
 
   let context = {};
@@ -33,7 +80,7 @@ export function handleParseHeaders(req, res, next) {
       if (Object.prototype.toString.call(context) !== '[object Object]') {
         throw 'Context is not an object';
       }
-    } catch (e) {
+    } catch {
       return malformedContext(req, res);
     }
   }
@@ -41,6 +88,7 @@ export function handleParseHeaders(req, res, next) {
     appId: req.get('X-Parse-Application-Id'),
     sessionToken: req.get('X-Parse-Session-Token'),
     masterKey: req.get('X-Parse-Master-Key'),
+    maintenanceKey: req.get('X-Parse-Maintenance-Key'),
     installationId: req.get('X-Parse-Installation-Id'),
     clientKey: req.get('X-Parse-Client-Key'),
     javascriptKey: req.get('X-Parse-Javascript-Key'),
@@ -79,7 +127,7 @@ export function handleParseHeaders(req, res, next) {
       // to provide x-parse-app-id in header and parse a binary file will fail
       try {
         req.body = JSON.parse(req.body);
-      } catch (e) {
+      } catch {
         return invalidRequest(req, res);
       }
       fileViaJSON = true;
@@ -126,7 +174,7 @@ export function handleParseHeaders(req, res, next) {
             if (Object.prototype.toString.call(info.context) !== '[object Object]') {
               throw 'Context is not an object';
             }
-          } catch (e) {
+          } catch {
             return malformedContext(req, res);
           }
         }
@@ -149,7 +197,7 @@ export function handleParseHeaders(req, res, next) {
     info.clientSDK = ClientSDK.fromString(info.clientVersion);
   }
 
-  if (fileViaJSON) {
+  if (fileViaJSON && req.body) {
     req.fileData = req.body.fileData;
     // We need to repopulate req.body with a buffer
     var base64 = req.body.base64;
@@ -157,23 +205,55 @@ export function handleParseHeaders(req, res, next) {
   }
 
   const clientIp = getClientIp(req);
+  const config = Config.get(info.appId, mount);
+  if (config.state && config.state !== 'ok') {
+    res.status(500);
+    res.json({
+      code: Parse.Error.INTERNAL_SERVER_ERROR,
+      error: `Invalid server state: ${config.state}`,
+    });
+    return;
+  }
+  await config.loadKeys();
 
   info.app = AppCache.get(info.appId);
-  req.config = Config.get(info.appId, mount);
+  req.config = config;
   req.config.headers = req.headers || {};
   req.config.ip = clientIp;
   req.info = info;
 
-  if (
-    info.masterKey &&
-    req.config.masterKeyIps &&
-    req.config.masterKeyIps.length !== 0 &&
-    req.config.masterKeyIps.indexOf(clientIp) === -1
-  ) {
-    return invalidRequest(req, res);
+  const isMaintenance =
+    req.config.maintenanceKey && info.maintenanceKey === req.config.maintenanceKey;
+  if (isMaintenance) {
+    if (checkIp(clientIp, req.config.maintenanceKeyIps || [], req.config.maintenanceKeyIpsStore)) {
+      req.auth = new auth.Auth({
+        config: req.config,
+        installationId: info.installationId,
+        isMaintenance: true,
+      });
+      next();
+      return;
+    }
+    const log = req.config?.loggerController || defaultLogger;
+    log.error(
+      `Request using maintenance key rejected as the request IP address '${clientIp}' is not set in Parse Server option 'maintenanceKeyIps'.`
+    );
   }
 
-  var isMaster = info.masterKey === req.config.masterKey;
+  const masterKey = await req.config.loadMasterKey();
+  let isMaster = info.masterKey === masterKey;
+
+  if (isMaster && !checkIp(clientIp, req.config.masterKeyIps || [], req.config.masterKeyIpsStore)) {
+    const log = req.config?.loggerController || defaultLogger;
+    log.error(
+      `Request using master key rejected as the request IP address '${clientIp}' is not set in Parse Server option 'masterKeyIps'.`
+    );
+    isMaster = false;
+    const error = new Error();
+    error.status = 403;
+    error.message = `unauthorized`;
+    throw error;
+  }
 
   if (isMaster) {
     req.auth = new auth.Auth({
@@ -181,8 +261,7 @@ export function handleParseHeaders(req, res, next) {
       installationId: info.installationId,
       isMaster: true,
     });
-    next();
-    return;
+    return handleRateLimit(req, res, next);
   }
 
   var isReadOnlyMaster = info.masterKey === req.config.readOnlyMasterKey;
@@ -197,8 +276,7 @@ export function handleParseHeaders(req, res, next) {
       isMaster: true,
       isReadOnly: true,
     });
-    next();
-    return;
+    return handleRateLimit(req, res, next);
   }
 
   // Client keys are not required in parse-server, but if any have been configured in the server, validate them
@@ -226,8 +304,7 @@ export function handleParseHeaders(req, res, next) {
       isMaster: false,
       user: req.userFromJWT,
     });
-    next();
-    return;
+    return handleRateLimit(req, res, next);
   }
 
   if (!info.sessionToken) {
@@ -236,55 +313,83 @@ export function handleParseHeaders(req, res, next) {
       installationId: info.installationId,
       isMaster: false,
     });
-    next();
+  }
+  handleRateLimit(req, res, next);
+}
+
+const handleRateLimit = async (req, res, next) => {
+  const rateLimits = req.config.rateLimits || [];
+  try {
+    await Promise.all(
+      rateLimits.map(async limit => {
+        const pathExp = new RegExp(limit.path);
+        if (pathExp.test(req.url)) {
+          await limit.handler(req, res, err => {
+            if (err) {
+              if (err.code === Parse.Error.CONNECTION_FAILED) {
+                throw err;
+              }
+              req.config.loggerController.error(
+                'An unknown error occured when attempting to apply the rate limiter: ',
+                err
+              );
+            }
+          });
+        }
+      })
+    );
+  } catch (error) {
+    res.status(429);
+    res.json({ code: Parse.Error.CONNECTION_FAILED, error: error.message });
     return;
   }
+  next();
+};
 
-  return Promise.resolve()
-    .then(() => {
-      // handle the upgradeToRevocableSession path on it's own
-      if (
-        info.sessionToken &&
-        req.url === '/upgradeToRevocableSession' &&
-        info.sessionToken.indexOf('r:') != 0
-      ) {
-        return auth.getAuthForLegacySessionToken({
-          config: req.config,
-          installationId: info.installationId,
-          sessionToken: info.sessionToken,
-        });
-      } else {
-        return auth.getAuthForSessionToken({
-          config: req.config,
-          installationId: info.installationId,
-          sessionToken: info.sessionToken,
-        });
-      }
-    })
-    .then(auth => {
-      if (auth) {
-        req.auth = auth;
-        next();
-      }
-    })
-    .catch(error => {
-      if (error instanceof Parse.Error) {
-        next(error);
-        return;
-      } else {
-        // TODO: Determine the correct error scenario.
-        req.config.loggerController.error('error getting auth for sessionToken', error);
-        throw new Parse.Error(Parse.Error.UNKNOWN_ERROR, error);
-      }
-    });
-}
+export const handleParseSession = async (req, res, next) => {
+  try {
+    const info = req.info;
+    if (req.auth || req.url === '/sessions/me') {
+      next();
+      return;
+    }
+    let requestAuth = null;
+    if (
+      info.sessionToken &&
+      req.url === '/upgradeToRevocableSession' &&
+      info.sessionToken.indexOf('r:') != 0
+    ) {
+      requestAuth = await auth.getAuthForLegacySessionToken({
+        config: req.config,
+        installationId: info.installationId,
+        sessionToken: info.sessionToken,
+      });
+    } else {
+      requestAuth = await auth.getAuthForSessionToken({
+        config: req.config,
+        installationId: info.installationId,
+        sessionToken: info.sessionToken,
+      });
+    }
+    req.auth = requestAuth;
+    next();
+  } catch (error) {
+    if (error instanceof Parse.Error) {
+      next(error);
+      return;
+    }
+    // TODO: Determine the correct error scenario.
+    req.config.loggerController.error('error getting auth for sessionToken', error);
+    throw new Parse.Error(Parse.Error.UNKNOWN_ERROR, error);
+  }
+};
 
 function getClientIp(req) {
   return req.ip;
 }
 
 function httpAuth(req) {
-  if (!(req.req || req).headers.authorization) return;
+  if (!(req.req || req).headers.authorization) { return; }
 
   var header = (req.req || req).headers.authorization;
   var appId, masterKey, javascriptKey;
@@ -327,8 +432,13 @@ export function allowCrossDomain(appId) {
     if (config && config.allowHeaders) {
       allowHeaders += `, ${config.allowHeaders.join(', ')}`;
     }
-    const allowOrigin = (config && config.allowOrigin) || '*';
-    res.header('Access-Control-Allow-Origin', allowOrigin);
+
+    const baseOrigins =
+      typeof config?.allowOrigin === 'string' ? [config.allowOrigin] : config?.allowOrigin ?? ['*'];
+    const requestOrigin = req.headers.origin;
+    const allowOrigins =
+      requestOrigin && baseOrigins.includes(requestOrigin) ? requestOrigin : baseOrigins[0];
+    res.header('Access-Control-Allow-Origin', allowOrigins);
     res.header('Access-Control-Allow-Methods', 'GET,PUT,POST,DELETE,OPTIONS');
     res.header('Access-Control-Allow-Headers', allowHeaders);
     res.header('Access-Control-Expose-Headers', 'X-Parse-Job-Status-Id, X-Parse-Push-Status-Id');
@@ -342,7 +452,7 @@ export function allowCrossDomain(appId) {
 }
 
 export function allowMethodOverride(req, res, next) {
-  if (req.method === 'POST' && req.body._method) {
+  if (req.method === 'POST' && req.body?._method) {
     req.originalMethod = req.method;
     req.method = req.body._method;
     delete req.body._method;
@@ -392,8 +502,9 @@ export function handleParseErrors(err, req, res, next) {
 
 export function enforceMasterKeyAccess(req, res, next) {
   if (!req.auth.isMaster) {
-    res.status(403);
-    res.end('{"error":"unauthorized: master key is required"}');
+    const error = createSanitizedHttpError(403, 'unauthorized: master key is required', req.config);
+    res.status(error.status);
+    res.end(`{"error":"${error.message}"}`);
     return;
   }
   next();
@@ -401,13 +512,115 @@ export function enforceMasterKeyAccess(req, res, next) {
 
 export function promiseEnforceMasterKeyAccess(request) {
   if (!request.auth.isMaster) {
-    const error = new Error();
-    error.status = 403;
-    error.message = 'unauthorized: master key is required';
-    throw error;
+    throw createSanitizedHttpError(403, 'unauthorized: master key is required', request.config);
   }
   return Promise.resolve();
 }
+
+export const addRateLimit = (route, config, cloud) => {
+  if (typeof config === 'string') {
+    config = Config.get(config);
+  }
+  for (const key in route) {
+    if (!RateLimitOptions[key]) {
+      throw `Invalid rate limit option "${key}"`;
+    }
+  }
+  if (!config.rateLimits) {
+    config.rateLimits = [];
+  }
+  const redisStore = {
+    connectionPromise: Promise.resolve(),
+    store: null,
+  };
+  if (route.redisUrl) {
+    const log = config?.loggerController || defaultLogger;
+    const client = createClient({
+      url: route.redisUrl,
+    });
+    client.on('error', err => { log.error('Middlewares addRateLimit Redis client error', { error: err }) });
+    client.on('connect', () => { });
+    client.on('reconnecting', () => { });
+    client.on('ready', () => { });
+    redisStore.connectionPromise = async () => {
+      if (client.isOpen) {
+        return;
+      }
+      try {
+        await client.connect();
+      } catch (e) {
+        log.error(`Could not connect to redisURL in rate limit: ${e}`);
+      }
+    };
+    redisStore.connectionPromise();
+    redisStore.store = new RedisStore({
+      sendCommand: async (...args) => {
+        await redisStore.connectionPromise();
+        return client.sendCommand(args);
+      },
+    });
+  }
+  let transformPath = route.requestPath.split('/*').join('/(.*)');
+  if (transformPath === '*') {
+    transformPath = '(.*)';
+  }
+  config.rateLimits.push({
+    path: pathToRegexp(transformPath),
+    handler: rateLimit({
+      windowMs: route.requestTimeWindow,
+      max: route.requestCount,
+      message: route.errorResponseMessage || RateLimitOptions.errorResponseMessage.default,
+      handler: (request, response, next, options) => {
+        throw {
+          code: Parse.Error.CONNECTION_FAILED,
+          message: options.message,
+        };
+      },
+      skip: request => {
+        if (request.ip === '127.0.0.1' && !route.includeInternalRequests) {
+          return true;
+        }
+        if (route.includeMasterKey) {
+          return false;
+        }
+        if (route.requestMethods) {
+          if (Array.isArray(route.requestMethods)) {
+            if (!route.requestMethods.includes(request.method)) {
+              return true;
+            }
+          } else {
+            const regExp = new RegExp(route.requestMethods);
+            if (!regExp.test(request.method)) {
+              return true;
+            }
+          }
+        }
+        return request.auth?.isMaster;
+      },
+      keyGenerator: async request => {
+        if (route.zone === Parse.Server.RateLimitZone.global) {
+          return request.config.appId;
+        }
+        const token = request.info.sessionToken;
+        if (route.zone === Parse.Server.RateLimitZone.session && token) {
+          return token;
+        }
+        if (route.zone === Parse.Server.RateLimitZone.user && token) {
+          if (!request.auth) {
+            await new Promise(resolve => handleParseSession(request, null, resolve));
+          }
+          if (request.auth?.user?.id && request.zone === 'user') {
+            return request.auth.user.id;
+          }
+        }
+        return request.config.ip;
+      },
+      store: redisStore.store,
+    }),
+    cloud,
+  });
+  Config.put(config);
+};
 
 /**
  * Deduplicates a request to ensure idempotency. Duplicates are determined by the request ID
@@ -471,4 +684,17 @@ function invalidRequest(req, res) {
 function malformedContext(req, res) {
   res.status(400);
   res.json({ code: Parse.Error.INVALID_JSON, error: 'Invalid object for context.' });
+}
+
+/**
+ * Express 4 allowed a double forward slash between a route and router. Although
+ * this should be considered an anti-pattern, we need to support it for backwards
+ * compatibility.
+ *
+ * Technically valid URL with double foroward slash:
+ * http://localhost:1337/parse//functions/testFunction
+ */
+export function allowDoubleForwardSlash(req, res, next) {
+  req.url = req.url.startsWith('//') ? req.url.substring(1) : req.url;
+  next();
 }

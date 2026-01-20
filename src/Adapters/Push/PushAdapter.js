@@ -1,5 +1,5 @@
+/* eslint-disable unused-imports/no-unused-vars */
 // @flow
-/*eslint no-unused-vars: "off"*/
 // Push Adapter
 //
 // Allows you to change the push notification mechanism.
@@ -12,10 +12,8 @@
 // android push and APNS for ios push.
 
 /**
- * @module Adapters
- */
-/**
- * @interface PushAdapter
+ * @interface
+ * @memberof module:Adapters
  */
 export class PushAdapter {
   /**
